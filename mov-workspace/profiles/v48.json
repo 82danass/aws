@@ -1,0 +1,563 @@
+{
+  "env": "v48",
+  "extends": "v47",
+  "description": "WordPress-stacken från v47 med central monitorering som kod: CloudWatch-agenten på varje server skickar minne, disk och loggar, larm för CPU, minne, disk och servrar som inte svarar går till driftens e-post genom SNS, och en dashboard visar gruppen. Profilen äger listan över resurser själv, eftersom en lista ärvs hel eller inte alls.",
+  "resources": [
+    {
+      "type": "AWS::RDS::DBSubnetGroup",
+      "purpose": "dbsubnets",
+      "properties": {
+        "DBSubnetGroupDescription": "De två privata subnäten, ett i varje zon.",
+        "SubnetIds": [
+          "@output:network.subnet.data1",
+          "@output:network.subnet.data2"
+        ]
+      }
+    },
+    {
+      "type": "AWS::RDS::DBInstance",
+      "purpose": "db",
+      "properties": {
+        "Engine": "mariadb",
+        "DBInstanceClass": "db.t4g.micro",
+        "AllocatedStorage": "20",
+        "StorageType": "gp2",
+        "StorageEncrypted": true,
+        "DBName": "wordpress",
+        "MasterUsername": "wpadmin",
+        "ManageMasterUserPassword": true,
+        "DBSubnetGroupName": "@resourceId:dbsubnets",
+        "VPCSecurityGroups": [
+          "@output:network.securityGroup.db"
+        ],
+        "PubliclyAccessible": false,
+        "MultiAZ": false,
+        "BackupRetentionPeriod": 1,
+        "DeleteAutomatedBackups": true,
+        "DeletionProtection": false
+      }
+    },
+    {
+      "type": "AWS::EFS::FileSystem",
+      "purpose": "files",
+      "properties": {
+        "Encrypted": true,
+        "PerformanceMode": "generalPurpose",
+        "ThroughputMode": "bursting"
+      }
+    },
+    {
+      "type": "AWS::EFS::MountTarget",
+      "purpose": "files1",
+      "properties": {
+        "FileSystemId": "@resourceId:files",
+        "SubnetId": "@output:network.subnet.data1",
+        "SecurityGroups": [
+          "@output:network.securityGroup.files"
+        ]
+      }
+    },
+    {
+      "type": "AWS::EFS::MountTarget",
+      "purpose": "files2",
+      "properties": {
+        "FileSystemId": "@resourceId:files",
+        "SubnetId": "@output:network.subnet.data2",
+        "SecurityGroups": [
+          "@output:network.securityGroup.files"
+        ]
+      }
+    },
+    {
+      "type": "AWS::S3::Bucket",
+      "purpose": "backups",
+      "properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "db-dumps",
+              "Status": "Enabled",
+              "Prefix": "db/",
+              "ExpirationInDays": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "AWS::IAM::Role",
+      "purpose": "webrole",
+      "name": "rol-novatrix-${env}-web",
+      "properties": {
+        "RoleName": "rol-novatrix-${env}-web",
+        "Description": "Webbservrarna: läser databasens lösenord, lägger dumpar i backup-bucketen och skickar minne, disk och loggar till CloudWatch, inget annat.",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
+        ]
+      }
+    },
+    {
+      "type": "AWS::IAM::InstanceProfile",
+      "purpose": "webprofile",
+      "name": "ipr-novatrix-${env}-web",
+      "properties": {
+        "InstanceProfileName": "ipr-novatrix-${env}-web",
+        "Roles": [
+          "@resourceId:webrole"
+        ]
+      }
+    },
+    {
+      "type": "AWS::IAM::ManagedPolicy",
+      "purpose": "webaccess",
+      "name": "pol-novatrix-${env}-web",
+      "properties": {
+        "ManagedPolicyName": "pol-novatrix-${env}-web",
+        "Description": "Webbserverns behörigheter: läsa databasens lösenord och lägga dumpar under db/ i backup-bucketen.",
+        "Roles": [
+          "@resourceId:webrole"
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "ReadDbSecret",
+              "Effect": "Allow",
+              "Action": "secretsmanager:GetSecretValue",
+              "Resource": "@attribute:db.MasterUserSecret.SecretArn"
+            },
+            {
+              "Sid": "WriteDumps",
+              "Effect": "Allow",
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "${Backups.Arn}/db/*"
+              }
+            },
+            {
+              "Sid": "ListDumps",
+              "Effect": "Allow",
+              "Action": "s3:ListBucket",
+              "Resource": "@attribute:backups.Arn"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "AWS::EC2::LaunchTemplate",
+      "purpose": "weblaunch",
+      "name": "lt-novatrix-${env}-web",
+      "properties": {
+        "LaunchTemplateName": "lt-novatrix-${env}-web",
+        "VersionDescription": "WordPress på Amazon Linux 2023 med databasen i RDS, filerna på EFS och CloudWatch-agenten",
+        "LaunchTemplateData": {
+          "ImageId": "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}",
+          "InstanceType": "t3.micro",
+          "IamInstanceProfile": {
+            "Arn": "@attribute:webprofile.Arn"
+          },
+          "MetadataOptions": {
+            "HttpTokens": "required"
+          },
+          "NetworkInterfaces": [
+            {
+              "DeviceIndex": 0,
+              "AssociatePublicIpAddress": true,
+              "Groups": [
+                "@output:network.securityGroup.web"
+              ],
+              "DeleteOnTermination": true
+            }
+          ],
+          "BlockDeviceMappings": [
+            {
+              "DeviceName": "/dev/xvda",
+              "Ebs": {
+                "VolumeType": "gp3",
+                "VolumeSize": 8,
+                "Encrypted": true,
+                "DeleteOnTermination": true
+              }
+            }
+          ],
+          "TagSpecifications": [
+            {
+              "ResourceType": "instance",
+              "Tags": [
+                {
+                  "Key": "Name",
+                  "Value": "ec2-novatrix-${env}-web"
+                },
+                {
+                  "Key": "env",
+                  "Value": "${env}"
+                },
+                {
+                  "Key": "managedBy",
+                  "Value": "mov"
+                }
+              ]
+            },
+            {
+              "ResourceType": "volume",
+              "Tags": [
+                {
+                  "Key": "Name",
+                  "Value": "ec2-novatrix-${env}-web"
+                },
+                {
+                  "Key": "env",
+                  "Value": "${env}"
+                },
+                {
+                  "Key": "managedBy",
+                  "Value": "mov"
+                }
+              ]
+            }
+          ],
+          "UserData": {
+            "Fn::Base64": {
+              "Fn::Join": [
+                "",
+                [
+                  "#cloud-config\n# Each server the Auto Scaling group starts: the repository cloned from GitHub\n# and v48/wordpress.sh run: WordPress and the CloudWatch agent.\npackage_update: true\npackage_upgrade: true\npackages:\n  - git\nwrite_files:\n  - path: /etc/mov/deploy.env\n    permissions: '0644'\n    content: |\n      MOV_ENV=${env}\n      LOG_GROUPS=/novatrix/${env}\n",
+                  {
+                    "Fn::Sub": "      MOV_REPO=82danass/aws\n      MOV_REF=master\n      MOV_PATH=v48\n      MOV_APP_DIR=/opt/mov/app\n      DB_HOST=${Db.Endpoint.Address}\n      DB_NAME=wordpress\n      DB_SECRET=${Db.MasterUserSecret.SecretArn}\n      EFS_ID=${Files}\n      BACKUP_BUCKET=${Backups}\n      SITE_URL=http://${Alb.DNSName}\n\nruncmd:\n  - [ mkdir, -p, /opt/mov/app ]\n  - [ git, clone, --depth, '1', --branch, master, 'https://github.com/82danass/aws.git', /opt/mov/app ]\n  - [ bash, /opt/mov/app/v48/wordpress.sh ]\n\nfinal_message: \"WordPress bootstrap finished\"\n"
+                  }
+                ]
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "purpose": "webtargets",
+      "name": "tg-novatrix-${env}-web",
+      "properties": {
+        "Name": "tg-novatrix-${env}-web",
+        "VpcId": "@output:network.vpc",
+        "TargetType": "instance",
+        "Protocol": "HTTP",
+        "Port": 80,
+        "HealthCheckEnabled": true,
+        "HealthCheckProtocol": "HTTP",
+        "HealthCheckPath": "/wp-login.php",
+        "Matcher": {
+          "HttpCode": "200"
+        },
+        "HealthCheckIntervalSeconds": 15,
+        "HealthCheckTimeoutSeconds": 5,
+        "HealthyThresholdCount": 2,
+        "UnhealthyThresholdCount": 3,
+        "TargetGroupAttributes": [
+          {
+            "Key": "deregistration_delay.timeout_seconds",
+            "Value": "30"
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "purpose": "alb",
+      "name": "alb-novatrix-${env}",
+      "dependsOn": [
+        "files1",
+        "files2"
+      ],
+      "properties": {
+        "Name": "alb-novatrix-${env}",
+        "Type": "application",
+        "Scheme": "internet-facing",
+        "IpAddressType": "ipv4",
+        "Subnets": [
+          "@output:network.subnet.web",
+          "@output:network.subnet.web2"
+        ],
+        "SecurityGroups": [
+          "@output:network.securityGroup.lb"
+        ]
+      }
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::Listener",
+      "purpose": "http",
+      "properties": {
+        "LoadBalancerArn": "@resourceId:alb",
+        "Port": 80,
+        "Protocol": "HTTP",
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": "@resourceId:webtargets"
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "purpose": "webgroup",
+      "name": "asg-novatrix-${env}-web",
+      "dependsOn": [
+        "webaccess",
+        "http"
+      ],
+      "properties": {
+        "AutoScalingGroupName": "asg-novatrix-${env}-web",
+        "LaunchTemplate": {
+          "LaunchTemplateId": "@resourceId:weblaunch",
+          "Version": "@attribute:weblaunch.LatestVersionNumber"
+        },
+        "MinSize": "2",
+        "MaxSize": "4",
+        "DesiredCapacity": "2",
+        "VPCZoneIdentifier": [
+          "@output:network.subnet.web",
+          "@output:network.subnet.web2"
+        ],
+        "TargetGroupARNs": [
+          "@resourceId:webtargets"
+        ],
+        "HealthCheckType": "ELB",
+        "HealthCheckGracePeriod": 900,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "asg-novatrix-${env}-web",
+            "PropagateAtLaunch": false
+          }
+        ],
+        "MetricsCollection": [
+          {
+            "Granularity": "1Minute"
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::AutoScaling::ScalingPolicy",
+      "purpose": "webscaling",
+      "properties": {
+        "AutoScalingGroupName": "@resourceId:webgroup",
+        "PolicyType": "TargetTrackingScaling",
+        "TargetTrackingConfiguration": {
+          "PredefinedMetricSpecification": {
+            "PredefinedMetricType": "ASGAverageCPUUtilization"
+          },
+          "TargetValue": 50
+        }
+      }
+    },
+    {
+      "type": "AWS::Logs::LogGroup",
+      "purpose": "httpaccess",
+      "name": "/novatrix/${env}/httpd-access",
+      "properties": {
+        "LogGroupName": "/novatrix/${env}/httpd-access",
+        "RetentionInDays": 30
+      }
+    },
+    {
+      "type": "AWS::Logs::LogGroup",
+      "purpose": "httperror",
+      "name": "/novatrix/${env}/httpd-error",
+      "properties": {
+        "LogGroupName": "/novatrix/${env}/httpd-error",
+        "RetentionInDays": 30
+      }
+    },
+    {
+      "type": "AWS::Logs::LogGroup",
+      "purpose": "bootlog",
+      "name": "/novatrix/${env}/boot",
+      "properties": {
+        "LogGroupName": "/novatrix/${env}/boot",
+        "RetentionInDays": 30
+      }
+    },
+    {
+      "type": "AWS::SNS::Topic",
+      "purpose": "alerts",
+      "name": "novatrix-${env}-alerts",
+      "properties": {
+        "TopicName": "novatrix-${env}-alerts",
+        "DisplayName": "Novatrix drift",
+        "Subscription": [
+          {
+            "Protocol": "email",
+            "Endpoint": "82danass@gafe.molndal.se"
+          },
+          {
+            "Protocol": "email",
+            "Endpoint": "assarelius@icloud.com"
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "cpualarm",
+      "name": "novatrix-${env}-cpu",
+      "properties": {
+        "AlarmName": "novatrix-${env}-cpu",
+        "AlarmDescription": "CPU över 70 % i medel över gruppen i 5 minuter.",
+        "Namespace": "AWS/EC2",
+        "MetricName": "CPUUtilization",
+        "Dimensions": [
+          {
+            "Name": "AutoScalingGroupName",
+            "Value": "@resourceId:webgroup"
+          }
+        ],
+        "Statistic": "Average",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 70,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "memalarm",
+      "name": "novatrix-${env}-memory",
+      "properties": {
+        "AlarmName": "novatrix-${env}-memory",
+        "AlarmDescription": "Minnet över 80 % i medel över gruppen i 5 minuter.",
+        "Namespace": "CWAgent",
+        "MetricName": "mem_used_percent",
+        "Dimensions": [
+          {
+            "Name": "AutoScalingGroupName",
+            "Value": "@resourceId:webgroup"
+          }
+        ],
+        "Statistic": "Average",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 80,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "diskalarm",
+      "name": "novatrix-${env}-disk",
+      "properties": {
+        "AlarmName": "novatrix-${env}-disk",
+        "AlarmDescription": "Disken över 80 % i medel över gruppen i 5 minuter.",
+        "Namespace": "CWAgent",
+        "MetricName": "disk_used_percent",
+        "Dimensions": [
+          {
+            "Name": "AutoScalingGroupName",
+            "Value": "@resourceId:webgroup"
+          }
+        ],
+        "Statistic": "Average",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 80,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "unhealthyalarm",
+      "name": "novatrix-${env}-unhealthy",
+      "properties": {
+        "AlarmName": "novatrix-${env}-unhealthy",
+        "AlarmDescription": "Minst en server har inte klarat lastbalanserarens health check på 5 minuter.",
+        "Namespace": "AWS/ApplicationELB",
+        "MetricName": "UnHealthyHostCount",
+        "Dimensions": [
+          {
+            "Name": "TargetGroup",
+            "Value": "@attribute:webtargets.TargetGroupFullName"
+          },
+          {
+            "Name": "LoadBalancer",
+            "Value": "@attribute:alb.LoadBalancerFullName"
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 5,
+        "Threshold": 0,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Dashboard",
+      "purpose": "dashboard",
+      "name": "novatrix-${env}",
+      "properties": {
+        "DashboardName": "novatrix-${env}",
+        "DashboardBody": {
+          "Fn::Sub": "{\"widgets\": [{\"type\": \"metric\", \"x\": 0, \"y\": 0, \"width\": 12, \"height\": 6, \"properties\": {\"title\": \"CPU, medel över gruppen (%)\", \"region\": \"${AWS::Region}\", \"stat\": \"Average\", \"period\": 60, \"metrics\": [[\"AWS/EC2\", \"CPUUtilization\", \"AutoScalingGroupName\", \"${Webgroup}\"]], \"annotations\": {\"horizontal\": [{\"label\": \"larm\", \"value\": 70}]}, \"yAxis\": {\"left\": {\"min\": 0, \"max\": 100}}}}, {\"type\": \"metric\", \"x\": 12, \"y\": 0, \"width\": 12, \"height\": 6, \"properties\": {\"title\": \"Minne och disk, medel över gruppen (%)\", \"region\": \"${AWS::Region}\", \"stat\": \"Average\", \"period\": 60, \"metrics\": [[\"CWAgent\", \"mem_used_percent\", \"AutoScalingGroupName\", \"${Webgroup}\"], [\"CWAgent\", \"disk_used_percent\", \"AutoScalingGroupName\", \"${Webgroup}\"]], \"annotations\": {\"horizontal\": [{\"label\": \"larm\", \"value\": 80}]}, \"yAxis\": {\"left\": {\"min\": 0, \"max\": 100}}}}, {\"type\": \"metric\", \"x\": 0, \"y\": 6, \"width\": 12, \"height\": 6, \"properties\": {\"title\": \"Servrar i gruppen och friska mål\", \"region\": \"${AWS::Region}\", \"stat\": \"Maximum\", \"period\": 60, \"metrics\": [[\"AWS/AutoScaling\", \"GroupInServiceInstances\", \"AutoScalingGroupName\", \"${Webgroup}\"], [\"AWS/ApplicationELB\", \"HealthyHostCount\", \"TargetGroup\", \"${Webtargets.TargetGroupFullName}\", \"LoadBalancer\", \"${Alb.LoadBalancerFullName}\"]]}}, {\"type\": \"metric\", \"x\": 12, \"y\": 6, \"width\": 12, \"height\": 6, \"properties\": {\"title\": \"Anrop och svar med fel genom lastbalanseraren\", \"region\": \"${AWS::Region}\", \"stat\": \"Sum\", \"period\": 60, \"metrics\": [[\"AWS/ApplicationELB\", \"RequestCount\", \"LoadBalancer\", \"${Alb.LoadBalancerFullName}\"], [\"AWS/ApplicationELB\", \"HTTPCode_Target_5XX_Count\", \"LoadBalancer\", \"${Alb.LoadBalancerFullName}\"]]}}, {\"type\": \"log\", \"x\": 0, \"y\": 12, \"width\": 24, \"height\": 6, \"properties\": {\"title\": \"Webbserverns fel, alla servrar\", \"region\": \"${AWS::Region}\", \"query\": \"SOURCE '${Httperror}' | fields @timestamp, @logStream, @message | sort @timestamp desc | limit 50\", \"view\": \"table\"}}]}"
+        }
+      }
+    }
+  ]
+}
