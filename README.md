@@ -53,8 +53,8 @@ Repo: [github.com/82danass/aws](https://github.com/82danass/aws)
 - [x] Verifiera och dokumentera
 
 ### [v48 — Monitorering och cloud native](v48/README.md)
-- [ ] Skapa avsnitt för v48 och uppdatera README
-- [ ] Sätt upp CloudWatch för CPU, minne, disk och loggning med larm
-- [ ] Samla loggar centralt
-- [ ] Kör en del av lösningen som container eller serverless (eller redogör för en cloud native-strategi)
-- [ ] Förklara och dokumentera
+- [x] Skapa avsnitt för v48 och uppdatera README
+- [x] Sätt upp CloudWatch för att övervaka CPU, minne, disk och loggning i lösningen och konfigurera larm för relevanta tröskelvärden
+- [x] Samla loggar centralt så att de går att söka och följa upp
+- [x] Kör en del av lösningen som container eller serverless alternativt redogör för en strategi för hur Novatrix skulle kunna ta steg mot cloud native och vilka tjänster som då är relevanta
+- [x] Förklara varför central monitorering av CPU, minne, disk och loggning är väsentlig i en skalbar molnmiljö och dokumentera monitoreringen och cloud native-strategin
