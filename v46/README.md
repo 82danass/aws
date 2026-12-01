@@ -1,4 +1,4 @@
-# v46 — IaC med CloudFormation
+# v46 - IaC med CloudFormation
 
 **Daniel Assarélius** · MOV25 · Amazon Web Services · Novatrix AB
 

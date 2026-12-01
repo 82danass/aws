@@ -1,4 +1,4 @@
-# v44 — Nätverk och säkerhet
+# v44 - Nätverk och säkerhet
 
 **Daniel Assarélius** · MOV25 · Amazon Web Services · Novatrix AB
 

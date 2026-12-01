@@ -1,4 +1,4 @@
-# v43 — IAM och identitet
+# v43 - IAM och identitet
 
 **Daniel Assarélius** · MOV25 · Amazon Web Services · Novatrix AB
 

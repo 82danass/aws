@@ -1,4 +1,4 @@
-# v42 — Compute och kom igång
+# v42 - Compute och kom igång
 
 **Daniel Assarélius** · MOV25 · Amazon Web Services · Novatrix AB
 

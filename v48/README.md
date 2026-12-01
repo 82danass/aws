@@ -1,4 +1,4 @@
-# v48 — Monitorering och cloud native
+# v48 - Monitorering och cloud native
 
 **Daniel Assarélius** · MOV25 · Amazon Web Services · Novatrix AB
 
@@ -322,7 +322,7 @@ Allt läst ur AWS efter `mov up v48`, när båda servrarna svarade på sin healt
 | sidan | WordPress svarar på lastbalanserarens adress | `200` |
 | health check | servrarna i `tg-novatrix-v48-web` | båda `healthy` |
 | agentens mätvärden | `CWAgent` med gruppens namn | `mem_used_percent` och `disk_used_percent`, båda per server och för hela gruppen |
-| minnet | medel över gruppen de senaste fem minuterna | 31,3–31,4 % |
+| minnet | medel över gruppen de senaste fem minuterna | 31,3-31,4 % |
 | disken | medel över gruppen de senaste fem minuterna | 25,7 % |
 | loggarna | streams i var och en av de tre loggrupperna | två, en per server, med serverns instance id som namn |
 | larmen | tillstånd och tröskel | alla fyra `OK`, trösklarna 70, 80, 80 och 0 |

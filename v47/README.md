@@ -1,4 +1,4 @@
-# v47 — Skalbarhet och tillgänglighet
+# v47 - Skalbarhet och tillgänglighet
 
 **Daniel Assarélius** · MOV25 · Amazon Web Services · Novatrix AB
 
