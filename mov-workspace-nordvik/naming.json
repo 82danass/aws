@@ -1,0 +1,33 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Arelius-D/mov/main/src/mov/data/schema/naming.schema.json",
+  "tokens": {
+    "company": "nordvik",
+    "user": "drift",
+    "owner": "82danass"
+  },
+  "patterns": {
+    "cfnStack": "{company}-portal",
+    "ec2Vpc": "{company}-vpc",
+    "ec2InternetGateway": "{company}-igw",
+    "ec2RouteTable": "{company}-public-rt",
+    "ec2PrivateRouteTable": "{company}-private-rt",
+    "ec2Subnet": "{company}-{purpose}",
+    "ec2SecurityGroup": "{company}-{purpose}-sg",
+    "ec2NetworkAcl": "{company}-{purpose}-acl",
+    "ec2Instance": "{company}-{purpose}",
+    "budget": "{company}-budget",
+    "resource": "{company}-{purpose}",
+    "iamRole": "{company}-{purpose}-role",
+    "iamInstanceProfile": "{company}-{purpose}-profile",
+    "iamPolicy": "{company}-{purpose}",
+    "iamGroup": "{company}-{purpose}",
+    "iamUser": "{company}-{purpose}",
+    "AWS::S3::Bucket": "{company}-{purpose}-{owner}-01"
+  },
+  "rules": {
+    "default": {
+      "pattern": "^[a-z][a-z0-9-]{1,62}[a-z0-9]$",
+      "description": "type-company-purpose: lower case letters, digits and hyphens, starting with a letter."
+    }
+  }
+}

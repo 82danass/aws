@@ -1,0 +1,1200 @@
+{
+  "env": "v49",
+  "description": "Nordvik Fastigheters hyresgästportal: WordPress bakom en Application Load Balancer i två zoner, servrarna i en Auto Scaling-grupp från ett launch template, databasen i RDS i två zoner, filerna på EFS, backup i S3 som servrarna får skriva men aldrig radera, IT-drift och konsult genom roller med MFA, central monitorering med larm och en budget.",
+  "stages": [
+    "preflight",
+    "cost",
+    "directory",
+    "stack"
+  ],
+  "network": {
+    "addressSpace": "10.49.0.0/16",
+    "subnets": [
+      {
+        "purpose": "web1",
+        "prefix": "10.49.1.0/24",
+        "zone": "eu-north-1a",
+        "acl": "public"
+      },
+      {
+        "purpose": "web2",
+        "prefix": "10.49.2.0/24",
+        "zone": "eu-north-1b",
+        "acl": "public"
+      },
+      {
+        "purpose": "data1",
+        "prefix": "10.49.11.0/24",
+        "private": true,
+        "zone": "eu-north-1a",
+        "acl": "private"
+      },
+      {
+        "purpose": "data2",
+        "prefix": "10.49.12.0/24",
+        "private": true,
+        "zone": "eu-north-1b",
+        "acl": "private"
+      }
+    ],
+    "securityGroups": {
+      "alb": [
+        {
+          "name": "http",
+          "ports": [
+            "80"
+          ],
+          "source": "*"
+        }
+      ],
+      "web": [
+        {
+          "name": "http",
+          "ports": [
+            "80"
+          ],
+          "source": "alb"
+        },
+        {
+          "name": "ssh",
+          "ports": [
+            "22"
+          ],
+          "source": "${admin.sshSource}"
+        }
+      ],
+      "db": [
+        {
+          "name": "mysql",
+          "ports": [
+            "3306"
+          ],
+          "source": "web"
+        }
+      ],
+      "files": [
+        {
+          "name": "nfs",
+          "ports": [
+            "2049"
+          ],
+          "source": "web"
+        }
+      ]
+    },
+    "acls": {
+      "public": [
+        {
+          "name": "web-in",
+          "priority": 100,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "80"
+          ],
+          "source": "*",
+          "destination": "*"
+        },
+        {
+          "name": "ssh-in",
+          "priority": 110,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "22"
+          ],
+          "source": "${admin.sshSource}",
+          "destination": "*"
+        },
+        {
+          "name": "replies-in",
+          "priority": 200,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "1024-65535"
+          ],
+          "source": "*",
+          "destination": "*"
+        },
+        {
+          "name": "updates-out",
+          "priority": 100,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "80",
+            "443"
+          ],
+          "source": "*",
+          "destination": "*"
+        },
+        {
+          "name": "db-data1-out",
+          "priority": 110,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "3306"
+          ],
+          "source": "*",
+          "destination": "data1"
+        },
+        {
+          "name": "db-data2-out",
+          "priority": 120,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "3306"
+          ],
+          "source": "*",
+          "destination": "data2"
+        },
+        {
+          "name": "nfs-data1-out",
+          "priority": 130,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "2049"
+          ],
+          "source": "*",
+          "destination": "data1"
+        },
+        {
+          "name": "nfs-data2-out",
+          "priority": 140,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "2049"
+          ],
+          "source": "*",
+          "destination": "data2"
+        },
+        {
+          "name": "replies-out",
+          "priority": 200,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "1024-65535"
+          ],
+          "source": "*",
+          "destination": "*"
+        }
+      ],
+      "private": [
+        {
+          "name": "db-from-web1",
+          "priority": 100,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "3306"
+          ],
+          "source": "web1",
+          "destination": "*"
+        },
+        {
+          "name": "db-from-web2",
+          "priority": 105,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "3306"
+          ],
+          "source": "web2",
+          "destination": "*"
+        },
+        {
+          "name": "nfs-from-web1",
+          "priority": 110,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "2049"
+          ],
+          "source": "web1",
+          "destination": "*"
+        },
+        {
+          "name": "nfs-from-web2",
+          "priority": 115,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "2049"
+          ],
+          "source": "web2",
+          "destination": "*"
+        },
+        {
+          "name": "from-data1",
+          "priority": 120,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "1-65535"
+          ],
+          "source": "data1",
+          "destination": "*"
+        },
+        {
+          "name": "from-data2",
+          "priority": 125,
+          "direction": "Inbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "1-65535"
+          ],
+          "source": "data2",
+          "destination": "*"
+        },
+        {
+          "name": "replies-to-web1",
+          "priority": 200,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "1024-65535"
+          ],
+          "source": "*",
+          "destination": "web1"
+        },
+        {
+          "name": "replies-to-web2",
+          "priority": 205,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "1024-65535"
+          ],
+          "source": "*",
+          "destination": "web2"
+        },
+        {
+          "name": "to-data1",
+          "priority": 210,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "1-65535"
+          ],
+          "source": "*",
+          "destination": "data1"
+        },
+        {
+          "name": "to-data2",
+          "priority": 215,
+          "direction": "Outbound",
+          "access": "Allow",
+          "protocol": "Tcp",
+          "ports": [
+            "1-65535"
+          ],
+          "source": "*",
+          "destination": "data2"
+        }
+      ]
+    }
+  },
+  "directory": {
+    "policies": [
+      {
+        "purpose": "driftroll",
+        "description": "IT-drift: får ta på sig administratörsrollen, med MFA och från kontorsnätet.",
+        "document": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "sts:AssumeRole",
+              "Resource": "arn:aws:iam::*:role/nordvik-admin"
+            }
+          ]
+        }
+      },
+      {
+        "purpose": "konsultroll",
+        "description": "Konsulten: får ta på sig läsrollen, med MFA.",
+        "document": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "sts:AssumeRole",
+              "Resource": "arn:aws:iam::*:role/nordvik-readonly"
+            }
+          ]
+        }
+      },
+      {
+        "purpose": "egenmfa",
+        "description": "Var och en sköter sin egen MFA-enhet, inget annat.",
+        "document": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "OwnMfa",
+              "Effect": "Allow",
+              "Action": [
+                "iam:CreateVirtualMFADevice",
+                "iam:EnableMFADevice",
+                "iam:ListMFADevices",
+                "iam:ResyncMFADevice",
+                "iam:DeactivateMFADevice",
+                "iam:DeleteVirtualMFADevice",
+                "iam:GetUser"
+              ],
+              "Resource": [
+                "arn:aws:iam::*:mfa/${aws:username}",
+                "arn:aws:iam::*:user/${aws:username}"
+              ]
+            },
+            {
+              "Sid": "ListMfaDevices",
+              "Effect": "Allow",
+              "Action": "iam:ListVirtualMFADevices",
+              "Resource": "*"
+            }
+          ]
+        }
+      }
+    ],
+    "groups": [
+      {
+        "purpose": "drift",
+        "displayName": "IT-drift",
+        "policies": [
+          {
+            "policy": "driftroll"
+          },
+          {
+            "policy": "egenmfa"
+          }
+        ]
+      },
+      {
+        "purpose": "konsult",
+        "displayName": "Extern konsult",
+        "policies": [
+          {
+            "policy": "konsultroll"
+          },
+          {
+            "policy": "egenmfa"
+          }
+        ]
+      }
+    ],
+    "users": [
+      {
+        "purpose": "drift1",
+        "displayName": "IT-drift 1",
+        "groups": [
+          "drift"
+        ]
+      },
+      {
+        "purpose": "drift2",
+        "displayName": "IT-drift 2",
+        "groups": [
+          "drift"
+        ]
+      },
+      {
+        "purpose": "drift3",
+        "displayName": "IT-drift 3",
+        "groups": [
+          "drift"
+        ]
+      },
+      {
+        "purpose": "konsult",
+        "displayName": "Extern konsult",
+        "groups": [
+          "konsult"
+        ]
+      }
+    ]
+  },
+  "resources": [
+    {
+      "type": "AWS::RDS::DBSubnetGroup",
+      "purpose": "dbsubnets",
+      "properties": {
+        "DBSubnetGroupDescription": "De två privata subnäten, ett i varje zon.",
+        "SubnetIds": [
+          "@output:network.subnet.data1",
+          "@output:network.subnet.data2"
+        ]
+      }
+    },
+    {
+      "type": "AWS::RDS::DBInstance",
+      "purpose": "db",
+      "properties": {
+        "DBInstanceIdentifier": "@name",
+        "Engine": "mariadb",
+        "DBInstanceClass": "db.t4g.micro",
+        "AllocatedStorage": "20",
+        "StorageType": "gp3",
+        "StorageEncrypted": true,
+        "DBName": "wordpress",
+        "MasterUsername": "wpadmin",
+        "ManageMasterUserPassword": true,
+        "DBSubnetGroupName": "@resourceId:dbsubnets",
+        "VPCSecurityGroups": [
+          "@output:network.securityGroup.db"
+        ],
+        "PubliclyAccessible": false,
+        "MultiAZ": true,
+        "BackupRetentionPeriod": 1,
+        "DeleteAutomatedBackups": true,
+        "DeletionProtection": false
+      }
+    },
+    {
+      "type": "AWS::EFS::FileSystem",
+      "purpose": "files",
+      "properties": {
+        "Encrypted": true,
+        "PerformanceMode": "generalPurpose",
+        "ThroughputMode": "elastic",
+        "LifecyclePolicies": [
+          {
+            "TransitionToIA": "AFTER_30_DAYS"
+          }
+        ],
+        "FileSystemTags": [
+          {
+            "Key": "Name",
+            "Value": "@name"
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::EFS::MountTarget",
+      "purpose": "files1",
+      "properties": {
+        "FileSystemId": "@resourceId:files",
+        "SubnetId": "@output:network.subnet.data1",
+        "SecurityGroups": [
+          "@output:network.securityGroup.files"
+        ]
+      }
+    },
+    {
+      "type": "AWS::EFS::MountTarget",
+      "purpose": "files2",
+      "properties": {
+        "FileSystemId": "@resourceId:files",
+        "SubnetId": "@output:network.subnet.data2",
+        "SecurityGroups": [
+          "@output:network.securityGroup.files"
+        ]
+      }
+    },
+    {
+      "type": "AWS::S3::Bucket",
+      "purpose": "backup",
+      "properties": {
+        "BucketName": "@name",
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "db-dumps-30-days",
+              "Status": "Enabled",
+              "Prefix": "db/",
+              "ExpirationInDays": 30,
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 1
+              }
+            },
+            {
+              "Id": "file-versions-30-days",
+              "Status": "Enabled",
+              "Prefix": "files/",
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 30
+              }
+            },
+            {
+              "Id": "unfinished-uploads",
+              "Status": "Enabled",
+              "Prefix": "",
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "AWS::IAM::Role",
+      "purpose": "webrole",
+      "properties": {
+        "RoleName": "@name",
+        "Description": "Portalens servrar: läser databasens lösenord, skriver backup utan att kunna radera, skickar till CloudWatch.",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
+        ]
+      }
+    },
+    {
+      "type": "AWS::IAM::InstanceProfile",
+      "purpose": "webprofile",
+      "properties": {
+        "InstanceProfileName": "@name",
+        "Roles": [
+          "@resourceId:webrole"
+        ]
+      }
+    },
+    {
+      "type": "AWS::IAM::ManagedPolicy",
+      "purpose": "webpolicy",
+      "properties": {
+        "ManagedPolicyName": "@name",
+        "Description": "Servrarna: databasens lösenord, backup in och ut men aldrig radering.",
+        "Roles": [
+          "@resourceId:webrole"
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "ReadDbSecret",
+              "Effect": "Allow",
+              "Action": "secretsmanager:GetSecretValue",
+              "Resource": "@attribute:db.MasterUserSecret.SecretArn"
+            },
+            {
+              "Sid": "ReadWriteBackup",
+              "Effect": "Allow",
+              "Action": [
+                "s3:PutObject",
+                "s3:GetObject"
+              ],
+              "Resource": {
+                "Fn::Sub": "${Backup.Arn}/*"
+              }
+            },
+            {
+              "Sid": "ListBackup",
+              "Effect": "Allow",
+              "Action": "s3:ListBucket",
+              "Resource": "@attribute:backup.Arn"
+            },
+            {
+              "Sid": "NeverDeleteBackup",
+              "Effect": "Deny",
+              "Action": [
+                "s3:DeleteObject",
+                "s3:DeleteObjectVersion",
+                "s3:PutLifecycleConfiguration",
+                "s3:PutBucketVersioning",
+                "s3:DeleteBucket",
+                "s3:PutBucketPolicy"
+              ],
+              "Resource": [
+                "@attribute:backup.Arn",
+                {
+                  "Fn::Sub": "${Backup.Arn}/*"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "AWS::IAM::Role",
+      "purpose": "admin",
+      "properties": {
+        "RoleName": "@name",
+        "MaxSessionDuration": 3600,
+        "Description": "IT-drift administrerar hela miljön genom den här rollen: bara med MFA och bara från kontorsnätet.",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "Bool": {
+                  "aws:MultiFactorAuthPresent": "true"
+                },
+                "IpAddress": {
+                  "aws:SourceIp": "${admin.sshSource}"
+                }
+              }
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/AdministratorAccess"
+        ]
+      }
+    },
+    {
+      "type": "AWS::IAM::Role",
+      "purpose": "readonly",
+      "properties": {
+        "RoleName": "@name",
+        "MaxSessionDuration": 3600,
+        "Description": "Den externa konsulten läser instanser, larm och loggar genom den här rollen, med MFA.",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "Bool": {
+                  "aws:MultiFactorAuthPresent": "true"
+                }
+              }
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/AmazonEC2ReadOnlyAccess",
+          "arn:aws:iam::aws:policy/CloudWatchReadOnlyAccess"
+        ]
+      }
+    },
+    {
+      "type": "AWS::EC2::KeyPair",
+      "purpose": "sshkey",
+      "properties": {
+        "KeyName": "@name",
+        "KeyType": "ed25519"
+      }
+    },
+    {
+      "type": "AWS::Logs::LogGroup",
+      "purpose": "webaccess",
+      "properties": {
+        "LogGroupName": "@name",
+        "RetentionInDays": 30
+      }
+    },
+    {
+      "type": "AWS::Logs::LogGroup",
+      "purpose": "weberror",
+      "properties": {
+        "LogGroupName": "@name",
+        "RetentionInDays": 30
+      }
+    },
+    {
+      "type": "AWS::Logs::LogGroup",
+      "purpose": "webboot",
+      "properties": {
+        "LogGroupName": "@name",
+        "RetentionInDays": 30
+      }
+    },
+    {
+      "type": "AWS::EC2::LaunchTemplate",
+      "purpose": "lt",
+      "properties": {
+        "LaunchTemplateName": "@name",
+        "VersionDescription": "Portalens server: Amazon Linux 2023, WordPress, backup och CloudWatch-agenten",
+        "LaunchTemplateData": {
+          "ImageId": "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}",
+          "InstanceType": "t3.micro",
+          "KeyName": "@resourceId:sshkey",
+          "IamInstanceProfile": {
+            "Arn": "@attribute:webprofile.Arn"
+          },
+          "MetadataOptions": {
+            "HttpTokens": "required"
+          },
+          "Monitoring": {
+            "Enabled": false
+          },
+          "NetworkInterfaces": [
+            {
+              "DeviceIndex": 0,
+              "AssociatePublicIpAddress": true,
+              "Groups": [
+                "@output:network.securityGroup.web"
+              ],
+              "DeleteOnTermination": true
+            }
+          ],
+          "BlockDeviceMappings": [
+            {
+              "DeviceName": "/dev/xvda",
+              "Ebs": {
+                "VolumeType": "gp3",
+                "VolumeSize": 8,
+                "Encrypted": true,
+                "DeleteOnTermination": true
+              }
+            }
+          ],
+          "TagSpecifications": [
+            {
+              "ResourceType": "instance",
+              "Tags": [
+                {
+                  "Key": "Name",
+                  "Value": "nordvik-web"
+                },
+                {
+                  "Key": "env",
+                  "Value": "${env}"
+                },
+                {
+                  "Key": "managedBy",
+                  "Value": "mov"
+                }
+              ]
+            },
+            {
+              "ResourceType": "volume",
+              "Tags": [
+                {
+                  "Key": "Name",
+                  "Value": "nordvik-web"
+                },
+                {
+                  "Key": "env",
+                  "Value": "${env}"
+                },
+                {
+                  "Key": "managedBy",
+                  "Value": "mov"
+                }
+              ]
+            }
+          ],
+          "UserData": {
+            "Fn::Base64": {
+              "Fn::Join": [
+                "",
+                [
+                  "#cloud-config\n# Each server the Auto Scaling group starts: the repository cloned from GitHub and\n# v49/wordpress.sh run: WordPress, the backup and the CloudWatch agent.\npackage_update: true\npackage_upgrade: true\npackages:\n  - git\nwrite_files:\n  - path: /etc/mov/deploy.env\n    permissions: '0644'\n    content: |\n      MOV_ENV=${env}\n",
+                  {
+                    "Fn::Sub": "      MOV_REPO=82danass/aws\n      MOV_REF=master\n      MOV_PATH=v49\n      MOV_APP_DIR=/opt/mov/app\n      DB_HOST=${Db.Endpoint.Address}\n      DB_NAME=wordpress\n      DB_SECRET=${Db.MasterUserSecret.SecretArn}\n      EFS_ID=${Files}\n      BACKUP_BUCKET=${Backup}\n      SITE_URL=http://${Alb.DNSName}\n      ACCESS_LOG=${Webaccess}\n      ERROR_LOG=${Weberror}\n      BOOT_LOG=${Webboot}\n\nruncmd:\n  - [ mkdir, -p, /opt/mov/app ]\n  - [ git, clone, --depth, '1', --branch, master, 'https://github.com/82danass/aws.git', /opt/mov/app ]\n  - [ bash, /opt/mov/app/v49/wordpress.sh ]\n\nfinal_message: \"Nordvik portal bootstrap finished\"\n"
+                  }
+                ]
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "purpose": "tg",
+      "properties": {
+        "Name": "@name",
+        "VpcId": "@output:network.vpc",
+        "TargetType": "instance",
+        "Protocol": "HTTP",
+        "Port": 80,
+        "HealthCheckEnabled": true,
+        "HealthCheckProtocol": "HTTP",
+        "HealthCheckPath": "/wp-login.php",
+        "Matcher": {
+          "HttpCode": "200"
+        },
+        "HealthCheckIntervalSeconds": 15,
+        "HealthCheckTimeoutSeconds": 10,
+        "HealthyThresholdCount": 2,
+        "UnhealthyThresholdCount": 4,
+        "TargetGroupAttributes": [
+          {
+            "Key": "deregistration_delay.timeout_seconds",
+            "Value": "30"
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "purpose": "alb",
+      "dependsOn": [
+        "files1",
+        "files2"
+      ],
+      "properties": {
+        "Name": "@name",
+        "Type": "application",
+        "Scheme": "internet-facing",
+        "IpAddressType": "ipv4",
+        "Subnets": [
+          "@output:network.subnet.web1",
+          "@output:network.subnet.web2"
+        ],
+        "SecurityGroups": [
+          "@output:network.securityGroup.alb"
+        ]
+      }
+    },
+    {
+      "type": "AWS::ElasticLoadBalancingV2::Listener",
+      "purpose": "http",
+      "properties": {
+        "LoadBalancerArn": "@resourceId:alb",
+        "Port": 80,
+        "Protocol": "HTTP",
+        "DefaultActions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": "@resourceId:tg"
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::AutoScaling::AutoScalingGroup",
+      "purpose": "web",
+      "dependsOn": [
+        "webpolicy",
+        "http"
+      ],
+      "properties": {
+        "AutoScalingGroupName": "@name",
+        "LaunchTemplate": {
+          "LaunchTemplateId": "@resourceId:lt",
+          "Version": "@attribute:lt.LatestVersionNumber"
+        },
+        "MinSize": "2",
+        "MaxSize": "6",
+        "DesiredCapacity": "2",
+        "DefaultInstanceWarmup": 300,
+        "VPCZoneIdentifier": [
+          "@output:network.subnet.web1",
+          "@output:network.subnet.web2"
+        ],
+        "TargetGroupARNs": [
+          "@resourceId:tg"
+        ],
+        "HealthCheckType": "ELB",
+        "HealthCheckGracePeriod": 900,
+        "MetricsCollection": [
+          {
+            "Granularity": "1Minute"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "nordvik-web-asg",
+            "PropagateAtLaunch": false
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::AutoScaling::ScalingPolicy",
+      "purpose": "cpuscaling",
+      "properties": {
+        "AutoScalingGroupName": "@resourceId:web",
+        "PolicyType": "TargetTrackingScaling",
+        "TargetTrackingConfiguration": {
+          "PredefinedMetricSpecification": {
+            "PredefinedMetricType": "ASGAverageCPUUtilization"
+          },
+          "TargetValue": 60
+        }
+      }
+    },
+    {
+      "type": "AWS::AutoScaling::ScheduledAction",
+      "purpose": "monthend",
+      "properties": {
+        "AutoScalingGroupName": "@resourceId:web",
+        "MinSize": 4,
+        "Recurrence": "0 6 25 * *",
+        "TimeZone": "Europe/Stockholm"
+      }
+    },
+    {
+      "type": "AWS::AutoScaling::ScheduledAction",
+      "purpose": "monthstart",
+      "properties": {
+        "AutoScalingGroupName": "@resourceId:web",
+        "MinSize": 2,
+        "Recurrence": "0 6 3 * *",
+        "TimeZone": "Europe/Stockholm"
+      }
+    },
+    {
+      "type": "AWS::SNS::Topic",
+      "purpose": "alerts",
+      "properties": {
+        "TopicName": "@name",
+        "DisplayName": "Nordvik drift",
+        "Subscription": [
+          {
+            "Protocol": "email",
+            "Endpoint": "82danass@gafe.molndal.se"
+          },
+          {
+            "Protocol": "email",
+            "Endpoint": "assarelius@icloud.com"
+          }
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "cpu",
+      "properties": {
+        "AlarmName": "@name",
+        "AlarmDescription": "CPU över 70 % i medel över gruppen i 5 minuter.",
+        "Namespace": "AWS/EC2",
+        "MetricName": "CPUUtilization",
+        "Dimensions": [
+          {
+            "Name": "AutoScalingGroupName",
+            "Value": "@resourceId:web"
+          }
+        ],
+        "Statistic": "Average",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 70,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "memory",
+      "properties": {
+        "AlarmName": "@name",
+        "AlarmDescription": "Minnet över 80 % på någon server i 4 av 5 minuter.",
+        "Namespace": "CWAgent",
+        "MetricName": "mem_used_percent",
+        "Dimensions": [
+          {
+            "Name": "AutoScalingGroupName",
+            "Value": "@resourceId:web"
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 5,
+        "DatapointsToAlarm": 4,
+        "Threshold": 80,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "disk",
+      "properties": {
+        "AlarmName": "@name",
+        "AlarmDescription": "Disken över 80 % på någon server i 4 av 5 minuter.",
+        "Namespace": "CWAgent",
+        "MetricName": "disk_used_percent",
+        "Dimensions": [
+          {
+            "Name": "AutoScalingGroupName",
+            "Value": "@resourceId:web"
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 5,
+        "DatapointsToAlarm": 4,
+        "Threshold": 80,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "unhealthy",
+      "properties": {
+        "AlarmName": "@name",
+        "AlarmDescription": "Minst en server har inte klarat lastbalanserarens health check på 5 minuter.",
+        "Namespace": "AWS/ApplicationELB",
+        "MetricName": "UnHealthyHostCount",
+        "Dimensions": [
+          {
+            "Name": "TargetGroup",
+            "Value": "@attribute:tg.TargetGroupFullName"
+          },
+          {
+            "Name": "LoadBalancer",
+            "Value": "@attribute:alb.LoadBalancerFullName"
+          }
+        ],
+        "Statistic": "Maximum",
+        "Period": 60,
+        "EvaluationPeriods": 5,
+        "Threshold": 0,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Alarm",
+      "purpose": "dbstorage",
+      "properties": {
+        "AlarmName": "@name",
+        "AlarmDescription": "Databasens lediga lagring under 4 GB.",
+        "Namespace": "AWS/RDS",
+        "MetricName": "FreeStorageSpace",
+        "Dimensions": [
+          {
+            "Name": "DBInstanceIdentifier",
+            "Value": "@resourceId:db"
+          }
+        ],
+        "Statistic": "Minimum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 4294967296,
+        "ComparisonOperator": "LessThanThreshold",
+        "AlarmActions": [
+          "@resourceId:alerts"
+        ],
+        "OKActions": [
+          "@resourceId:alerts"
+        ]
+      }
+    },
+    {
+      "type": "AWS::CloudWatch::Dashboard",
+      "purpose": "dashboard",
+      "properties": {
+        "DashboardName": "@name",
+        "DashboardBody": {
+          "Fn::Sub": "{\"widgets\": [{\"type\": \"metric\", \"x\": 0, \"y\": 0, \"width\": 12, \"height\": 6, \"properties\": {\"title\": \"CPU, medel över gruppen (%)\", \"region\": \"${AWS::Region}\", \"stat\": \"Average\", \"period\": 60, \"metrics\": [[\"AWS/EC2\", \"CPUUtilization\", \"AutoScalingGroupName\", \"${Web}\"]], \"annotations\": {\"horizontal\": [{\"label\": \"larm\", \"value\": 70}]}, \"yAxis\": {\"left\": {\"min\": 0, \"max\": 100}}}}, {\"type\": \"metric\", \"x\": 12, \"y\": 0, \"width\": 12, \"height\": 6, \"properties\": {\"title\": \"Minne och disk, medel över gruppen (%)\", \"region\": \"${AWS::Region}\", \"stat\": \"Average\", \"period\": 60, \"metrics\": [[\"CWAgent\", \"mem_used_percent\", \"AutoScalingGroupName\", \"${Web}\"], [\"CWAgent\", \"disk_used_percent\", \"AutoScalingGroupName\", \"${Web}\"]], \"annotations\": {\"horizontal\": [{\"label\": \"larm\", \"value\": 80}]}, \"yAxis\": {\"left\": {\"min\": 0, \"max\": 100}}}}, {\"type\": \"metric\", \"x\": 0, \"y\": 6, \"width\": 12, \"height\": 6, \"properties\": {\"title\": \"Servrar i gruppen och friska mål\", \"region\": \"${AWS::Region}\", \"stat\": \"Maximum\", \"period\": 60, \"metrics\": [[\"AWS/AutoScaling\", \"GroupInServiceInstances\", \"AutoScalingGroupName\", \"${Web}\"], [\"AWS/ApplicationELB\", \"HealthyHostCount\", \"TargetGroup\", \"${Tg.TargetGroupFullName}\", \"LoadBalancer\", \"${Alb.LoadBalancerFullName}\"]]}}, {\"type\": \"metric\", \"x\": 12, \"y\": 6, \"width\": 12, \"height\": 6, \"properties\": {\"title\": \"Anrop och fel genom lastbalanseraren\", \"region\": \"${AWS::Region}\", \"stat\": \"Sum\", \"period\": 60, \"metrics\": [[\"AWS/ApplicationELB\", \"RequestCount\", \"LoadBalancer\", \"${Alb.LoadBalancerFullName}\"], [\"AWS/ApplicationELB\", \"HTTPCode_Target_5XX_Count\", \"LoadBalancer\", \"${Alb.LoadBalancerFullName}\"]]}}, {\"type\": \"log\", \"x\": 0, \"y\": 12, \"width\": 24, \"height\": 6, \"properties\": {\"title\": \"Webbserverns fel, alla servrar\", \"region\": \"${AWS::Region}\", \"query\": \"SOURCE '${Weberror}' | fields @timestamp, @logStream, @message | sort @timestamp desc | limit 50\", \"view\": \"table\"}}]}"
+        }
+      }
+    }
+  ],
+  "cost": {
+    "amount": 120,
+    "currency": "USD",
+    "timeGrain": "Monthly",
+    "thresholds": [
+      {
+        "percent": 50,
+        "type": "Actual",
+        "operator": "GreaterThan"
+      },
+      {
+        "percent": 80,
+        "type": "Actual",
+        "operator": "GreaterThan"
+      },
+      {
+        "percent": 100,
+        "type": "Actual",
+        "operator": "GreaterThan"
+      },
+      {
+        "percent": 100,
+        "type": "Forecasted",
+        "operator": "GreaterThan"
+      }
+    ],
+    "notify": {
+      "emails": [
+        "82danass@gafe.molndal.se",
+        "assarelius@icloud.com"
+      ]
+    }
+  }
+}
